@@ -12,6 +12,10 @@ struct TranscriptFileWriter {
 
     @discardableResult
     func write(_ entries: [TranscriptEntry], startDate: Date) throws -> URL {
+        #if os(iOS)
+        let didStartAccessing = folderURL.startAccessingSecurityScopedResource()
+        defer { if didStartAccessing { folderURL.stopAccessingSecurityScopedResource() } }
+        #endif
         let fm = FileManager.default
         if !fm.fileExists(atPath: folderURL.path) {
             try fm.createDirectory(at: folderURL, withIntermediateDirectories: true)

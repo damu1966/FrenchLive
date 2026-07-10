@@ -162,7 +162,7 @@ final class SessionManager: ObservableObject {
         }
 
         if let startDate = sessionStartDate {
-            let outputURL = URL(fileURLWithPath: settings.outputFolderPath)
+            let outputURL = settings.resolvedOutputFolderURL()
             do {
                 try TranscriptFileWriter(folderURL: outputURL).write(store.entries, startDate: startDate)
             } catch {
@@ -420,7 +420,7 @@ final class SessionManager: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, let startDate = self.sessionStartDate else { return }
-                let outputURL = URL(fileURLWithPath: self.settings.outputFolderPath)
+                let outputURL = self.settings.resolvedOutputFolderURL()
                 do {
                     try TranscriptFileWriter(folderURL: outputURL).write(self.store.entries, startDate: startDate)
                 } catch {
