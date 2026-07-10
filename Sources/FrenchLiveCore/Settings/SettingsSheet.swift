@@ -1,9 +1,16 @@
 // Sources/FrenchLiveCore/Settings/SettingsSheet.swift
 import SwiftUI
+#if os(iOS)
+import UIKit
+import UniformTypeIdentifiers
+#endif
 
 struct SettingsSheet: View {
     @ObservedObject var settings: SettingsStore
     @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+    @State private var showingFolderPicker = false
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -62,6 +69,13 @@ struct SettingsSheet: View {
             .formStyle(.grouped)
         }
         .frame(width: 380)
+        #if os(iOS)
+        .sheet(isPresented: $showingFolderPicker) {
+            FolderPicker { url in
+                saveFolderBookmark(for: url)
+            }
+        }
+        #endif
     }
 
     private func shortenedPath(_ path: String) -> String {
@@ -71,6 +85,7 @@ struct SettingsSheet: View {
     }
 
     private func chooseFolder() {
+        #if os(macOS)
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -79,5 +94,46 @@ struct SettingsSheet: View {
         if panel.runModal() == .OK, let url = panel.url {
             settings.outputFolderPath = url.path
         }
+        #else
+        showingFolderPicker = true
+        #endif
+    }
+
+    #if os(iOS)
+    private func saveFolderBookmark(for url: URL) {
+        guard url.startAccessingSecurityScopedResource() else { return }
+        defer { url.stopAccessingSecurityScopedResource() }
+        guard let bookmark = try? url.bookmarkData() else { return }
+        settings.outputFolderBookmark = bookmark
+        settings.outputFolderPath = url.path
+    }
+    #endif
+}
+
+#if os(iOS)
+private struct FolderPicker: UIViewControllerRepresentable {
+    let onPick: (URL) -> Void
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onPick: onPick)
+    }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPick: (URL) -> Void
+        init(onPick: @escaping (URL) -> Void) { self.onPick = onPick }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            guard let url = urls.first else { return }
+            onPick(url)
+        }
     }
 }
+#endif
