@@ -3,3 +3,4 @@
 *.xcworkspace/
 FrenchLive.app/
 .DS_Store
+.claude/
