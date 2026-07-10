@@ -61,9 +61,13 @@ purely additive and built/run from Xcode.
   iOS, leaving only "Mic" selectable (`#if os(macOS)` around those cases in
   `SettingsSheet`).
 - **`ContentView.swift`**: the `WindowLevelAccessor` (`NSViewRepresentable`)
-  and the "always on top" pin button are wrapped in `#if os(macOS)`.
-  Everything else (transcript list, start/stop controls, settings/history
-  sheet presentation) is plain SwiftUI, shared as-is.
+  and the "always on top" pin button are wrapped in `#if os(macOS)`. The
+  "History" and "Open Folder" buttons are also wrapped in `#if os(macOS)`
+  and hidden on iOS (see corrected `HistorySheet.swift` note below) —
+  `openTranscriptsFolder()` uses `NSWorkspace.shared.open(...)`, AppKit-only
+  with no iOS equivalent for "reveal an arbitrary external folder." Everything
+  else (transcript list, start/stop controls, settings sheet presentation) is
+  plain SwiftUI, shared as-is.
 - **`SettingsSheet.swift`**: `chooseFolder()` branches on platform.
   - macOS (unchanged): `NSOpenPanel`, result stored as a plain path string
     in `SettingsStore.outputFolderPath`.
@@ -85,11 +89,19 @@ purely additive and built/run from Xcode.
   activates `AVAudioSession.Category.record` (mic input only, no playback
   needed) and calls `setActive(true)` at `start()`, deactivating on `stop()`,
   since macOS has no audio-session concept and doesn't need this.
+- **`HistorySheet.swift`** (correction — this was incorrectly listed as
+  untouched below in an earlier draft of this spec): uses `HSplitView`,
+  `NSPasteboard` (Copy button), and `.onDeleteCommand`, all macOS-only with
+  no iOS equivalent used here. Rather than porting this UI now, it's simply
+  not presented on iOS — see the `ContentView.swift` entry above. Transcripts
+  still auto-save to disk and remain browsable via the Files app. A proper
+  iOS History UI (`NavigationSplitView` or push navigation instead of
+  `HSplitView`, `UIPasteboard` instead of `NSPasteboard`, swipe-to-delete
+  instead of `.onDeleteCommand`) is a follow-up, not part of this phase.
 - **Untouched**: `SpeechRecognizer.swift`, `Translator.swift`,
   `PendingFlush.swift`, `TranscriptStore.swift`, `TranscriptEntry.swift`,
-  `HistorySheet.swift`, `SettingsStore.swift` (aside from the new bookmark
-  field) — pure Swift/SwiftUI/Speech/Translation-framework code with no
-  macOS dependency.
+  `SettingsStore.swift` (aside from the new bookmark field) — pure
+  Swift/SwiftUI/Speech/Translation-framework code with no macOS dependency.
 
 ### Permissions
 
