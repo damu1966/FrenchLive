@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "FrenchLive",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v13), .iOS(.v17)],
     products: [
         .executable(name: "FrenchLive", targets: ["FrenchLive"]),
     ],
@@ -19,7 +19,7 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("Speech"),
-                .linkedFramework("ScreenCaptureKit"),
+                .linkedFramework("ScreenCaptureKit", .when(platforms: [.macOS])),
                 .linkedFramework("Translation"),
                 .linkedFramework("_Translation_SwiftUI"),
             ]
