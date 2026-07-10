@@ -44,6 +44,14 @@ final class SettingsStore: ObservableObject {
     @Published var autoSaveInterval: Int {
         didSet { Self.ud.set(autoSaveInterval, forKey: Keys.autoSaveInterval) }
     }
+    #if os(iOS)
+    // A plain path string isn't durable access to a user-picked folder
+    // outside the app's own container on iOS — the security-scoped
+    // bookmark is what actually grants access on relaunch.
+    @Published var outputFolderBookmark: Data? {
+        didSet { Self.ud.set(outputFolderBookmark, forKey: Keys.outputFolderBookmark) }
+    }
+    #endif
 
     private enum Keys {
         static let selectedSource    = "selectedSource"
@@ -51,6 +59,9 @@ final class SettingsStore: ObservableObject {
         static let targetLanguage    = "targetLanguage"
         static let outputFolderPath  = "outputFolderPath"
         static let autoSaveInterval  = "autoSaveInterval"
+        #if os(iOS)
+        static let outputFolderBookmark = "outputFolderBookmark"
+        #endif
     }
 
     init() {
@@ -64,5 +75,31 @@ final class SettingsStore: ObservableObject {
         targetLanguage   = ud.string(forKey: Keys.targetLanguage)   ?? "en"
         outputFolderPath = ud.string(forKey: Keys.outputFolderPath) ?? defaultFolder
         autoSaveInterval = ud.object(forKey: Keys.autoSaveInterval) as? Int ?? 0
+        #if os(iOS)
+        outputFolderBookmark = ud.data(forKey: Keys.outputFolderBookmark)
+        #endif
+    }
+
+    // Resolves the accessible output folder URL for writing/reading
+    // transcripts. On iOS, resolves the saved security-scoped bookmark,
+    // falling back to the app's own Documents directory (always
+    // accessible, no bookmark needed) if none has been saved yet or it
+    // fails to resolve. On macOS, outputFolderPath alone is always
+    // sufficient (no sandboxed bookmark requirement for user-chosen
+    // folders in this app).
+    func resolvedOutputFolderURL() -> URL {
+        #if os(iOS)
+        if let bookmark = outputFolderBookmark {
+            var isStale = false
+            if let url = try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &isStale) {
+                return url
+            }
+        }
+        return FileManager.default
+            .urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("FrenchTranscripts")
+        #else
+        return URL(fileURLWithPath: outputFolderPath)
+        #endif
     }
 }

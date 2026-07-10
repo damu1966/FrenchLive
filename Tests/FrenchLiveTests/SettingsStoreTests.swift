@@ -51,4 +51,12 @@ import Testing
             #expect(UserDefaults.standard.integer(forKey: key) == 10)
         }
     }
+
+    @Test func testResolvedOutputFolderURLMatchesPathOnMacOS() async {
+        await MainActor.run {
+            let store = SettingsStore()
+            store.outputFolderPath = "/tmp/SomeFolder"
+            #expect(store.resolvedOutputFolderURL() == URL(fileURLWithPath: "/tmp/SomeFolder"))
+        }
+    }
 }
