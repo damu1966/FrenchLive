@@ -1,4 +1,5 @@
 // Sources/FrenchLiveCore/Audio/ScreenCaptureEngine.swift
+#if os(macOS)
 import ScreenCaptureKit
 import AVFoundation
 import CoreMedia
@@ -98,3 +99,4 @@ private extension CMSampleBuffer {
         return pcmBuffer
     }
 }
+#endif
