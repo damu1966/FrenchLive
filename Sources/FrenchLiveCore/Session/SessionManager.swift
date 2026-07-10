@@ -18,7 +18,9 @@ final class SessionManager: ObservableObject {
     let settings: SettingsStore
 
     private let micEngine = MicEngine()
+    #if os(macOS)
     private let captureEngine = ScreenCaptureEngine()
+    #endif
     private let micRecognizer = SpeechRecognizer()
     private let systemRecognizer = SpeechRecognizer()
     private var sessionStartDate: Date?
@@ -79,6 +81,7 @@ final class SessionManager: ObservableObject {
             micRecognizer.start(locale: locale)
         }
 
+        #if os(macOS)
         if selectedSource == .system || selectedSource == .both {
             captureEngine.onBuffer = { [weak self] buffer in
                 self?.systemRecognizer.appendBuffer(buffer)
@@ -90,13 +93,16 @@ final class SessionManager: ObservableObject {
                 print("FrenchLive: ScreenCaptureEngine failed to start: \(error)")
             }
         }
+        #endif
     }
 
     func pause() async {
         guard state == .recording else { return }
         micEngine.stop()
         micRecognizer.stop()
+        #if os(macOS)
         await captureEngine.stop()
+        #endif
         systemRecognizer.stop()
         guard state == .recording else { return }
         store.liveText = ""
@@ -123,6 +129,7 @@ final class SessionManager: ObservableObject {
             micRecognizer.start(locale: locale)
         }
 
+        #if os(macOS)
         if selectedSource == .system || selectedSource == .both {
             captureEngine.onBuffer = { [weak self] buffer in
                 self?.systemRecognizer.appendBuffer(buffer)
@@ -134,6 +141,7 @@ final class SessionManager: ObservableObject {
                 print("FrenchLive: ScreenCaptureEngine failed to resume: \(error)")
             }
         }
+        #endif
     }
 
     func stop() async {
@@ -147,7 +155,9 @@ final class SessionManager: ObservableObject {
         if wasRecording {
             micEngine.stop()
             micRecognizer.stop()
+            #if os(macOS)
             await captureEngine.stop()
+            #endif
             systemRecognizer.stop()
         }
 

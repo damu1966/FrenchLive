@@ -59,7 +59,7 @@ public struct ContentView: View {
             Text("Source:")
                 .foregroundStyle(.secondary)
             Picker("", selection: $settings.selectedSource) {
-                ForEach(AudioSourceMode.allCases, id: \.self) { mode in
+                ForEach(AudioSourceMode.availableCases, id: \.self) { mode in
                     Text(mode.rawValue).tag(mode)
                 }
             }
