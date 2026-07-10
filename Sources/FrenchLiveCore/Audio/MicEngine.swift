@@ -15,6 +15,12 @@ final class MicEngine {
     )!
 
     func start() throws {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.record, mode: .measurement)
+        try session.setActive(true)
+        #endif
+
         let inputNode = engine.inputNode
         let inputFormat = inputNode.outputFormat(forBus: 0)
         let speechFormat = Self.speechFormat
@@ -51,5 +57,8 @@ final class MicEngine {
         converter = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        #endif
     }
 }
