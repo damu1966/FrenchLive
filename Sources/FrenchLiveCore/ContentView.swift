@@ -5,8 +5,10 @@ public struct ContentView: View {
     @StateObject private var sessionManager: SessionManager
     @StateObject private var settings: SettingsStore
     @State private var showingSettings = false
+    #if os(macOS)
     @State private var showingHistory = false
     @State private var alwaysOnTop = false
+    #endif
 
     public init() {
         let store = TranscriptStore()
@@ -43,13 +45,17 @@ public struct ContentView: View {
             statusBar
         }
         .frame(minWidth: 520, minHeight: 420)
+        #if os(macOS)
         .background(WindowLevelAccessor(isFloating: $alwaysOnTop))
+        #endif
         .sheet(isPresented: $showingSettings) {
             SettingsSheet(settings: settings)
         }
+        #if os(macOS)
         .sheet(isPresented: $showingHistory) {
             HistorySheet(folderPath: settings.outputFolderPath)
         }
+        #endif
     }
 
     // MARK: - Source picker
@@ -140,6 +146,7 @@ public struct ContentView: View {
             Button("Clear") { store.clear() }
                 .disabled(sessionManager.state != .idle)
 
+            #if os(macOS)
             Button("Open Folder") { openTranscriptsFolder() }
 
             Button("History") { showingHistory = true }
@@ -148,6 +155,7 @@ public struct ContentView: View {
                 Image(systemName: alwaysOnTop ? "pin.fill" : "pin")
             }
             .help(alwaysOnTop ? "Disable always on top" : "Keep window on top of other apps")
+            #endif
 
             Button { showingSettings = true } label: {
                 Image(systemName: "gearshape")
@@ -239,6 +247,7 @@ public struct ContentView: View {
         Task { await sessionManager.stop() }
     }
 
+    #if os(macOS)
     private func openTranscriptsFolder() {
         let folder = URL(fileURLWithPath: settings.outputFolderPath)
         let fm = FileManager.default
@@ -247,8 +256,10 @@ public struct ContentView: View {
         }
         NSWorkspace.shared.open(folder)
     }
+    #endif
 }
 
+#if os(macOS)
 // MARK: - Window level
 
 // SwiftUI's WindowGroup exposes no window-level API, so this reaches into
@@ -270,6 +281,7 @@ private struct WindowLevelAccessor: NSViewRepresentable {
         window?.level = isFloating ? .floating : .normal
     }
 }
+#endif
 
 // MARK: - Subviews
 

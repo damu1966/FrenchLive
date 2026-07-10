@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 
 struct HistorySheet: View {
@@ -112,3 +113,4 @@ struct HistorySheet: View {
         return stem
     }
 }
+#endif
