@@ -40,6 +40,13 @@ final class SessionManager: ObservableObject {
     private var pendingMicFlushes: [PendingFlush] = []
     private var pendingSystemFlushes: [PendingFlush] = []
 
+    // [debug] Temporary latency instrumentation — remove once the
+    // translate-vs-finalize breakdown has been read. Records flush start
+    // time so translate/finalize/display can each be logged as an elapsed
+    // interval from the same t0.
+    private var micFlushStartTimes: [UUID: Date] = [:]
+    private var systemFlushStartTimes: [UUID: Date] = [:]
+
     init(store: TranscriptStore, translator: Translator, settings: SettingsStore) {
         self.store = store
         self.translator = translator
@@ -191,6 +198,7 @@ final class SessionManager: ObservableObject {
                 guard let self else { return }
                 let flush = PendingFlush(id: flushID, text: text, english: nil, entryID: nil)
                 self.pendingMicFlushes.append(flush)
+                self.micFlushStartTimes[flushID] = Date()
                 let translator = self.translator
                 let srcLang    = self.settings.sourceLanguage
                 let tgtLang    = self.settings.targetLanguage
@@ -198,8 +206,17 @@ final class SessionManager: ObservableObject {
                     guard let self,
                           let idx = self.pendingMicFlushes.firstIndex(where: { $0.id == flushID })
                     else { return }
+                    if let start = self.micFlushStartTimes[flushID] {
+                        let ms = Int(Date().timeIntervalSince(start) * 1000)
+                        print("[latency] mic \(flushID.uuidString.prefix(8)): translate=\(ms)ms")
+                    }
                     self.pendingMicFlushes[idx].english = english
                     if let id = self.pendingMicFlushes[idx].entryID {
+                        if let start = self.micFlushStartTimes[flushID] {
+                            let ms = Int(Date().timeIntervalSince(start) * 1000)
+                            print("[latency] mic \(flushID.uuidString.prefix(8)): display=\(ms)ms (pendingText path)")
+                        }
+                        self.micFlushStartTimes.removeValue(forKey: flushID)
                         self.store.updateEnglish(for: id, english: english)
                         self.pendingMicFlushes.remove(at: idx)
                     }
@@ -235,14 +252,24 @@ final class SessionManager: ObservableObject {
                 let tgtLang    = self.settings.targetLanguage
                 let matchIndex = flushID.flatMap { fid in self.pendingMicFlushes.firstIndex(where: { $0.id == fid }) }
                 let pending    = matchIndex.map { self.pendingMicFlushes[$0] }
+                if let flushID, let start = self.micFlushStartTimes[flushID] {
+                    let ms = Int(Date().timeIntervalSince(start) * 1000)
+                    print("[latency] mic \(flushID.uuidString.prefix(8)): finalize=\(ms)ms")
+                }
                 let resolution = resolveFlush(pending)
                 switch resolution {
                 case .ready(let english):
                     if let idx = matchIndex { self.pendingMicFlushes.remove(at: idx) }
                     store.updateEnglish(for: entryID, english: english)
+                    if let flushID, let start = self.micFlushStartTimes[flushID] {
+                        let ms = Int(Date().timeIntervalSince(start) * 1000)
+                        print("[latency] mic \(flushID.uuidString.prefix(8)): display=\(ms)ms (ready path)")
+                        self.micFlushStartTimes.removeValue(forKey: flushID)
+                    }
                 case .pendingText:
                     if let idx = matchIndex { self.pendingMicFlushes[idx].entryID = entryID }
                 case .none:
+                    if let flushID { self.micFlushStartTimes.removeValue(forKey: flushID) }
                     // translateGCD uses URLSession.dataTask — no Swift Concurrency,
                     // no actor executor — reliable on macOS 26.
                     translator.translateGCD(text, from: srcLang, to: tgtLang) { english in
@@ -266,6 +293,7 @@ final class SessionManager: ObservableObject {
                 guard let self else { return }
                 let flush = PendingFlush(id: flushID, text: text, english: nil, entryID: nil)
                 self.pendingSystemFlushes.append(flush)
+                self.systemFlushStartTimes[flushID] = Date()
                 let translator = self.translator
                 let srcLang    = self.settings.sourceLanguage
                 let tgtLang    = self.settings.targetLanguage
@@ -273,8 +301,17 @@ final class SessionManager: ObservableObject {
                     guard let self,
                           let idx = self.pendingSystemFlushes.firstIndex(where: { $0.id == flushID })
                     else { return }
+                    if let start = self.systemFlushStartTimes[flushID] {
+                        let ms = Int(Date().timeIntervalSince(start) * 1000)
+                        print("[latency] system \(flushID.uuidString.prefix(8)): translate=\(ms)ms")
+                    }
                     self.pendingSystemFlushes[idx].english = english
                     if let id = self.pendingSystemFlushes[idx].entryID {
+                        if let start = self.systemFlushStartTimes[flushID] {
+                            let ms = Int(Date().timeIntervalSince(start) * 1000)
+                            print("[latency] system \(flushID.uuidString.prefix(8)): display=\(ms)ms (pendingText path)")
+                        }
+                        self.systemFlushStartTimes.removeValue(forKey: flushID)
                         self.store.updateEnglish(for: id, english: english)
                         self.pendingSystemFlushes.remove(at: idx)
                     }
@@ -307,14 +344,24 @@ final class SessionManager: ObservableObject {
                 let tgtLang    = self.settings.targetLanguage
                 let matchIndex = flushID.flatMap { fid in self.pendingSystemFlushes.firstIndex(where: { $0.id == fid }) }
                 let pending    = matchIndex.map { self.pendingSystemFlushes[$0] }
+                if let flushID, let start = self.systemFlushStartTimes[flushID] {
+                    let ms = Int(Date().timeIntervalSince(start) * 1000)
+                    print("[latency] system \(flushID.uuidString.prefix(8)): finalize=\(ms)ms")
+                }
                 let resolution = resolveFlush(pending)
                 switch resolution {
                 case .ready(let english):
                     if let idx = matchIndex { self.pendingSystemFlushes.remove(at: idx) }
                     store.updateEnglish(for: entryID, english: english)
+                    if let flushID, let start = self.systemFlushStartTimes[flushID] {
+                        let ms = Int(Date().timeIntervalSince(start) * 1000)
+                        print("[latency] system \(flushID.uuidString.prefix(8)): display=\(ms)ms (ready path)")
+                        self.systemFlushStartTimes.removeValue(forKey: flushID)
+                    }
                 case .pendingText:
                     if let idx = matchIndex { self.pendingSystemFlushes[idx].entryID = entryID }
                 case .none:
+                    if let flushID { self.systemFlushStartTimes.removeValue(forKey: flushID) }
                     translator.translateGCD(text, from: srcLang, to: tgtLang) { english in
                         store.updateEnglish(for: entryID, english: english)
                     }
