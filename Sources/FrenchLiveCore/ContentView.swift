@@ -6,6 +6,7 @@ public struct ContentView: View {
     @StateObject private var settings: SettingsStore
     @State private var showingSettings = false
     @State private var showingHistory = false
+    @State private var alwaysOnTop = false
 
     public init() {
         let store = TranscriptStore()
@@ -42,6 +43,7 @@ public struct ContentView: View {
             statusBar
         }
         .frame(minWidth: 520, minHeight: 420)
+        .background(WindowLevelAccessor(isFloating: $alwaysOnTop))
         .sheet(isPresented: $showingSettings) {
             SettingsSheet(settings: settings)
         }
@@ -142,6 +144,11 @@ public struct ContentView: View {
 
             Button("History") { showingHistory = true }
 
+            Button { alwaysOnTop.toggle() } label: {
+                Image(systemName: alwaysOnTop ? "pin.fill" : "pin")
+            }
+            .help(alwaysOnTop ? "Disable always on top" : "Keep window on top of other apps")
+
             Button { showingSettings = true } label: {
                 Image(systemName: "gearshape")
             }
@@ -239,6 +246,28 @@ public struct ContentView: View {
             try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
         }
         NSWorkspace.shared.open(folder)
+    }
+}
+
+// MARK: - Window level
+
+// SwiftUI's WindowGroup exposes no window-level API, so this reaches into
+// AppKit via the hosting NSView to keep the window floating above others.
+private struct WindowLevelAccessor: NSViewRepresentable {
+    @Binding var isFloating: Bool
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { apply(to: view.window) }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async { apply(to: nsView.window) }
+    }
+
+    private func apply(to window: NSWindow?) {
+        window?.level = isFloating ? .floating : .normal
     }
 }
 
