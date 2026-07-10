@@ -110,11 +110,20 @@ final class SpeechRecognizer {
                 let text = transcription.formattedString
                 if result.isFinal {
                     self.cancelSilenceTimer()
+                    if !text.isEmpty {
+                        let tokens = transcription.segments.map {
+                            WordToken(word: $0.substring, confidence: $0.confidence)
+                        }
+                        self.emitFinalResult(tokens: tokens, text: text)
+                    } else if !self.lastPartialText.isEmpty {
+                        // Apple's finalization can revise a non-empty partial down to
+                        // an empty final (common for short/quiet utterances) — rescue
+                        // the last known partial instead of silently dropping the
+                        // chunk, same as the error-path rescue below.
+                        self.emitFinalResult(tokens: self.lastPartialTokens, text: self.lastPartialText)
+                    }
                     self.lastPartialText = ""
                     self.lastPartialTokens = []
-                    if !text.isEmpty {
-                        self.emitFinalResult(from: transcription)
-                    }
                     if let rec = self.recognizer {
                         self.startTask(with: rec, locale: locale)
                     }
@@ -183,10 +192,8 @@ final class SpeechRecognizer {
 
     // MARK: - Result emission
 
-    private func emitFinalResult(from transcription: SFTranscription) {
-        let segments = transcription.segments
-        guard !segments.isEmpty else { return }
-        let tokens = segments.map { WordToken(word: $0.substring, confidence: $0.confidence) }
+    private func emitFinalResult(tokens: [WordToken], text: String) {
+        guard !tokens.isEmpty else { return }
         // Consume+clear here too: a NATURAL isFinal (Apple's own silence
         // detection, preempting our flush timer) leaves pendingFlushID nil,
         // which is correct — there's genuinely no speculative translation for
@@ -194,7 +201,7 @@ final class SpeechRecognizer {
         // into an unrelated later final.
         let flushID = pendingFlushID
         pendingFlushID = nil
-        onFinalResult?(tokens, transcription.formattedString, nil, flushID)
+        onFinalResult?(tokens, text, nil, flushID)
     }
 
     // MARK: - Silence detection
