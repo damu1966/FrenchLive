@@ -17,9 +17,17 @@ import Foundation
 
     @Test func testDefaultSourceIsBoth() async {
         await MainActor.run {
+            // Isolated suite: the real com.frenchlive.app domain is shared
+            // with the actual running app and may already hold a saved
+            // selection from real usage, which would make this test's
+            // result depend on machine state instead of SettingsStore's
+            // documented default.
+            let suiteName = "com.frenchlive.app.tests.\(UUID().uuidString)"
+            let ud = UserDefaults(suiteName: suiteName)!
+            defer { ud.removePersistentDomain(forName: suiteName) }
             let store = TranscriptStore()
             let translator = Translator()
-            let settings = SettingsStore()
+            let settings = SettingsStore(userDefaults: ud)
             let manager = SessionManager(store: store, translator: translator, settings: settings)
             #expect(manager.selectedSource == .both)
         }

@@ -32,29 +32,41 @@ import Testing
         }
     }
 
+    // Isolated per-test suite so these never touch the real, disk-persisted
+    // com.frenchlive.app domain — that domain is shared with the actual
+    // running app, so writing to it here would both leak state across test
+    // runs and clobber the user's real saved settings.
+    private static func isolatedUserDefaults() -> (UserDefaults, cleanup: () -> Void) {
+        let suiteName = "com.frenchlive.app.tests.\(UUID().uuidString)"
+        let ud = UserDefaults(suiteName: suiteName)!
+        return (ud, { ud.removePersistentDomain(forName: suiteName) })
+    }
+
     @Test func testSourceLanguagePersistedToUserDefaults() async {
         await MainActor.run {
-            let key = "sourceLanguage"
-            defer { UserDefaults.standard.removeObject(forKey: key) }
-            let store = SettingsStore()
+            let (ud, cleanup) = Self.isolatedUserDefaults()
+            defer { cleanup() }
+            let store = SettingsStore(userDefaults: ud)
             store.sourceLanguage = "de-DE"
-            #expect(UserDefaults.standard.string(forKey: key) == "de-DE")
+            #expect(ud.string(forKey: "sourceLanguage") == "de-DE")
         }
     }
 
     @Test func testAutoSaveIntervalPersistedToUserDefaults() async {
         await MainActor.run {
-            let key = "autoSaveInterval"
-            defer { UserDefaults.standard.removeObject(forKey: key) }
-            let store = SettingsStore()
+            let (ud, cleanup) = Self.isolatedUserDefaults()
+            defer { cleanup() }
+            let store = SettingsStore(userDefaults: ud)
             store.autoSaveInterval = 10
-            #expect(UserDefaults.standard.integer(forKey: key) == 10)
+            #expect(ud.integer(forKey: "autoSaveInterval") == 10)
         }
     }
 
     @Test func testResolvedOutputFolderURLMatchesPathOnMacOS() async {
         await MainActor.run {
-            let store = SettingsStore()
+            let (ud, cleanup) = Self.isolatedUserDefaults()
+            defer { cleanup() }
+            let store = SettingsStore(userDefaults: ud)
             store.outputFolderPath = "/tmp/SomeFolder"
             #expect(store.resolvedOutputFolderURL() == URL(fileURLWithPath: "/tmp/SomeFolder"))
         }

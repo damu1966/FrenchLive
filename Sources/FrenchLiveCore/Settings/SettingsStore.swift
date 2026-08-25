@@ -27,29 +27,33 @@ final class SettingsStore: ObservableObject {
     ]
 
     // Fixed suite so prefs persist whether running from .app bundle or swift run.
-    private static let ud = UserDefaults(suiteName: "com.frenchlive.app") ?? .standard
+    // nonisolated: a plain String literal is Sendable, and this needs to be
+    // readable from the default-parameter expression below, which runs in a
+    // nonisolated context even though the initializer itself is on @MainActor.
+    private nonisolated static let productionSuiteName = "com.frenchlive.app"
+    private let ud: UserDefaults
 
     @Published var selectedSource: AudioSourceMode {
-        didSet { Self.ud.set(selectedSource.rawValue, forKey: Keys.selectedSource) }
+        didSet { ud.set(selectedSource.rawValue, forKey: Keys.selectedSource) }
     }
     @Published var sourceLanguage: String {
-        didSet { Self.ud.set(sourceLanguage, forKey: Keys.sourceLanguage) }
+        didSet { ud.set(sourceLanguage, forKey: Keys.sourceLanguage) }
     }
     @Published var targetLanguage: String {
-        didSet { Self.ud.set(targetLanguage, forKey: Keys.targetLanguage) }
+        didSet { ud.set(targetLanguage, forKey: Keys.targetLanguage) }
     }
     @Published var outputFolderPath: String {
-        didSet { Self.ud.set(outputFolderPath, forKey: Keys.outputFolderPath) }
+        didSet { ud.set(outputFolderPath, forKey: Keys.outputFolderPath) }
     }
     @Published var autoSaveInterval: Int {
-        didSet { Self.ud.set(autoSaveInterval, forKey: Keys.autoSaveInterval) }
+        didSet { ud.set(autoSaveInterval, forKey: Keys.autoSaveInterval) }
     }
     #if os(iOS)
     // A plain path string isn't durable access to a user-picked folder
     // outside the app's own container on iOS — the security-scoped
     // bookmark is what actually grants access on relaunch.
     @Published var outputFolderBookmark: Data? {
-        didSet { Self.ud.set(outputFolderBookmark, forKey: Keys.outputFolderBookmark) }
+        didSet { ud.set(outputFolderBookmark, forKey: Keys.outputFolderBookmark) }
     }
     #endif
 
@@ -64,8 +68,12 @@ final class SettingsStore: ObservableObject {
         #endif
     }
 
-    init() {
-        let ud = Self.ud
+    // Defaults to the real, disk-persisted app suite. Tests should pass an
+    // isolated `UserDefaults(suiteName:)` here instead — this suite is
+    // shared with the actual running app, so writing to it from a test
+    // both risks cross-test pollution and clobbers the user's real settings.
+    init(userDefaults: UserDefaults = UserDefaults(suiteName: SettingsStore.productionSuiteName) ?? .standard) {
+        self.ud = userDefaults
         let defaultFolder = FileManager.default
             .urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("FrenchTranscripts").path
