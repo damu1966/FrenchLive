@@ -251,7 +251,8 @@ final class SessionManager: ObservableObject {
         }
         micRecognizer.onFinalResult = { [weak self] tokens, text, _, flushID in
             guard let self else { return }
-            guard text.split(separator: " ").count >= 2 else {
+            guard shouldKeepFinal(text) else {
+                print("[dropped] mic final: \"\(text)\"")
                 // No transcript entry is created, but this final still consumed
                 // whatever flush preceded it — discard that entry by id so it
                 // doesn't linger in the queue forever.
@@ -355,7 +356,8 @@ final class SessionManager: ObservableObject {
         }
         systemRecognizer.onFinalResult = { [weak self] tokens, text, _, flushID in
             guard let self else { return }
-            guard text.split(separator: " ").count >= 2 else {
+            guard shouldKeepFinal(text) else {
+                print("[dropped] system final: \"\(text)\"")
                 if let flushID {
                     DispatchQueue.main.async { [weak self] in
                         guard let self else { return }

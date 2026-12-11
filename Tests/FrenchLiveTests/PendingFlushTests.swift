@@ -32,3 +32,16 @@ import Foundation
         }
     }
 }
+
+@Suite struct ShouldKeepFinalTests {
+    @Test func keepsOneWordLines() {
+        #expect(shouldKeepFinal("Merci."))
+        #expect(shouldKeepFinal("Oui"))
+    }
+    @Test func keepsNumbers() { #expect(shouldKeepFinal("8")) }
+    @Test func dropsEmptyAndPunctuationOnly() {
+        #expect(!shouldKeepFinal(""))
+        #expect(!shouldKeepFinal("   "))
+        #expect(!shouldKeepFinal("..."))
+    }
+}

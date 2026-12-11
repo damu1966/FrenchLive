@@ -38,3 +38,11 @@ func resolveFlush(_ pending: PendingFlush?) -> FlushResolution {
     if let english = pending.english { return .ready(english) }
     return .pendingText
 }
+
+// Whether a recognizer final is worth turning into a transcript line. Short
+// but real utterances ("Merci.", "Oui.") must survive — the old rule required
+// two or more words and silently dropped them. Only empty or punctuation-only
+// results (no letter or digit anywhere) are discarded.
+func shouldKeepFinal(_ text: String) -> Bool {
+    text.contains { $0.isLetter || $0.isNumber }
+}
