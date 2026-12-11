@@ -16,9 +16,16 @@ actor Translator {
         return URLSession(configuration: config)
     }()
 
+    // Lock-protected copy of the Apple session so the non-isolated GCD entry
+    // point can read it without hopping onto the actor.
+    private let appleBox = AppleSessionBox()
+    // How long the on-device model gets before we fall back to MyMemory.
+    private static let appleTimeout: TimeInterval = 1.5
+
     @available(macOS 15.0, *)
     func setSession(_ session: TranslationSession) {
         _session = session
+        appleBox.set(session)
     }
 
     // GCD-based translation — zero Swift Concurrency, works on macOS 26 where
@@ -30,6 +37,42 @@ actor Translator {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { completion(""); return }
 
+        // Fast path: on-device Apple translation (no network round trip). Raced
+        // against a short deadline; whichever of {Apple result, timeout, error}
+        // arrives first wins, and anything empty/failed falls back to MyMemory.
+        if #available(macOS 15.0, *), let session = appleBox.get() as? TranslationSession {
+            let gate = OnceGate()
+            let start = Date()
+            let fallback = { [self] in
+                translateMyMemoryGCD(trimmed, from: sourceLanguage, to: targetLanguage, completion: completion)
+            }
+            Task {
+                let result = try? await session.translate(trimmed).targetText
+                guard gate.claim() else { return }
+                if let result, !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let ms = Int(Date().timeIntervalSince(start) * 1000)
+                    print("[latency] apple translate=\(ms)ms")
+                    let english = Self.formatEnglish(result)
+                    DispatchQueue.main.async { completion(english) }
+                } else {
+                    print("FrenchLive: Apple translation failed — falling back to MyMemory")
+                    fallback()
+                }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + Self.appleTimeout) {
+                guard gate.claim() else { return }
+                print("FrenchLive: Apple translation timed out — falling back to MyMemory")
+                fallback()
+            }
+            return
+        }
+        translateMyMemoryGCD(trimmed, from: sourceLanguage, to: targetLanguage, completion: completion)
+    }
+
+    private nonisolated func translateMyMemoryGCD(_ trimmed: String,
+                                                  from sourceLanguage: String,
+                                                  to targetLanguage: String,
+                                                  completion: @escaping (String) -> Void) {
         let srcCode = sourceLanguage.components(separatedBy: "-").first ?? "fr"
         // URLComponents percent-encodes q and langpair independently and correctly.
         // Manually pre-encoding q and interpolating it next to the raw "|" in
@@ -138,5 +181,24 @@ private struct MyMemoryResponse: Decodable {
     let responseData: ResponseData
     struct ResponseData: Decodable {
         let translatedText: String
+    }
+}
+
+private final class AppleSessionBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var session: Any?
+    func set(_ s: Any) { lock.lock(); session = s; lock.unlock() }
+    func get() -> Any? { lock.lock(); defer { lock.unlock() }; return session }
+}
+
+// One-shot latch: claim() returns true exactly once.
+private final class OnceGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+    func claim() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if claimed { return false }
+        claimed = true
+        return true
     }
 }
