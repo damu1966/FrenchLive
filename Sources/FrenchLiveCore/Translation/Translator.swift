@@ -100,6 +100,11 @@ actor Translator {
         }.resume()
     }
 
+    // True once Apple's on-device session is available. Speculative per-partial
+    // translation is gated on this: it's free and local, whereas doing it over
+    // MyMemory would burn its daily quota on text that's discarded.
+    nonisolated var hasOnDeviceSession: Bool { appleBox.get() != nil }
+
     // Call once at session start. Pays the one-time costs up front so the first
     // real chunk doesn't: the TLS handshake to MyMemory (~0.9s extra measured on
     // the first call) and Apple's on-device model load. The HEAD request carries

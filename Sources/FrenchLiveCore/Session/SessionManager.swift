@@ -42,6 +42,10 @@ final class SessionManager: ObservableObject {
     private var pendingMicFlushes: [PendingFlush] = []
     private var pendingSystemFlushes: [PendingFlush] = []
 
+    // Pre-translation of live partials, one per stream — see PartialTranslationCache.
+    private var micPartials = PartialTranslationCache()
+    private var systemPartials = PartialTranslationCache()
+
     // [debug] Temporary latency instrumentation — remove once the
     // translate-vs-finalize breakdown has been read. Records flush start
     // time so translate/finalize/display can each be logged as an elapsed
@@ -67,6 +71,8 @@ final class SessionManager: ObservableObject {
         startAutoSave()
         print("FrenchLive: SessionManager start, source=\(selectedSource)")
         translator.warmUp(from: settings.sourceLanguage, to: settings.targetLanguage)
+        micPartials.reset()
+        systemPartials.reset()
 
         let locale = Locale(identifier: settings.sourceLanguage)
 
@@ -192,6 +198,7 @@ final class SessionManager: ObservableObject {
             DispatchQueue.main.async {
                 self?.store.liveText = text
                 self?.store.liveSource = .mic
+                self?.preTranslate(text, mic: true)
             }
         }
         micRecognizer.onError = { error in
@@ -207,9 +214,17 @@ final class SessionManager: ObservableObject {
         micRecognizer.onFlushReady = { [weak self] flushID, text in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                let flush = PendingFlush(id: flushID, text: text, english: nil, entryID: nil)
-                self.pendingMicFlushes.append(flush)
+                var flush = PendingFlush(id: flushID, text: text, english: nil, entryID: nil)
                 self.micFlushStartTimes[flushID] = Date()
+                // Already translated while the sentence was still being spoken?
+                // Then there's nothing to wait for — the final will find it ready.
+                if let cached = self.micPartials.lookup(text) {
+                    flush.english = cached
+                    self.pendingMicFlushes.append(flush)
+                    print("[latency] mic \(flushID.uuidString.prefix(8)): translate=0ms (pre-translated partial)")
+                    return
+                }
+                self.pendingMicFlushes.append(flush)
                 let translator = self.translator
                 let srcLang    = self.settings.sourceLanguage
                 let tgtLang    = self.settings.targetLanguage
@@ -294,6 +309,7 @@ final class SessionManager: ObservableObject {
             DispatchQueue.main.async {
                 self?.store.liveText = text
                 self?.store.liveSource = .system
+                self?.preTranslate(text, mic: false)
             }
         }
         systemRecognizer.onError = { error in
@@ -302,9 +318,17 @@ final class SessionManager: ObservableObject {
         systemRecognizer.onFlushReady = { [weak self] flushID, text in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                let flush = PendingFlush(id: flushID, text: text, english: nil, entryID: nil)
-                self.pendingSystemFlushes.append(flush)
+                var flush = PendingFlush(id: flushID, text: text, english: nil, entryID: nil)
                 self.systemFlushStartTimes[flushID] = Date()
+                // Already translated while the sentence was still being spoken?
+                // Then there's nothing to wait for — the final will find it ready.
+                if let cached = self.systemPartials.lookup(text) {
+                    flush.english = cached
+                    self.pendingSystemFlushes.append(flush)
+                    print("[latency] system \(flushID.uuidString.prefix(8)): translate=0ms (pre-translated partial)")
+                    return
+                }
+                self.pendingSystemFlushes.append(flush)
                 let translator = self.translator
                 let srcLang    = self.settings.sourceLanguage
                 let tgtLang    = self.settings.targetLanguage
@@ -378,6 +402,23 @@ final class SessionManager: ObservableObject {
                     }
                 }
             }
+        }
+    }
+
+    // Translate the live partial ahead of the chunk cut. No-op unless the free
+    // on-device translator is up (see Translator.hasOnDeviceSession).
+    private func preTranslate(_ text: String, mic: Bool) {
+        guard translator.hasOnDeviceSession else { return }
+        let next = mic ? micPartials.offer(text) : systemPartials.offer(text)
+        if let next { runPartialTranslation(next, mic: mic) }
+    }
+
+    private func runPartialTranslation(_ text: String, mic: Bool) {
+        translator.translateGCD(text, from: settings.sourceLanguage, to: settings.targetLanguage) { [weak self] english in
+            guard let self else { return }
+            let next = mic ? self.micPartials.finished(text: text, english: english)
+                           : self.systemPartials.finished(text: text, english: english)
+            if let next { self.runPartialTranslation(next, mic: mic) }
         }
     }
 
