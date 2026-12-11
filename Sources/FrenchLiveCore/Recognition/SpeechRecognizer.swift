@@ -17,10 +17,31 @@ final class SpeechRecognizer {
     // Short grace period so the Nth word is fully confirmed before we cut.
     private static let wordFlushDelay: TimeInterval = 0.15
 
+    // Bumped every startTask() call. Lets an in-flight task's completion
+    // closure recognize it's been superseded by a newer task (started
+    // proactively by a flush, before this task's own isFinal arrived) and
+    // skip restarting a second time — see startTask().
+    private var generation = 0
+
     // Last partial result accumulated during the current task — rescued if the
     // task errors out before it can send a proper isFinal result.
     private var lastPartialText: String = ""
     private var lastPartialTokens: [WordToken] = []
+
+    // Audio-gap buffering. A flush calls request.endAudio(), but the next task
+    // only starts once the old one delivers its final (tens to hundreds of ms
+    // later). An ended request silently ignores appended audio, so anything
+    // spoken in that window used to vanish. While the gap is open we queue
+    // incoming buffers here and replay them, in order, into the new request.
+    // Touched from the audio thread (appendBuffer), the recognition callback
+    // thread (startTask) and main (flush timer), hence the lock; `request` is
+    // read/written under the same lock.
+    private let gapLock = NSLock()
+    private var isGapOpen = false
+    private var gapBuffers: [AVAudioPCMBuffer] = []
+    // ~10 s of 4096-frame buffers at 16 kHz is far more than any real gap;
+    // the cap only guards against a gap that never closes.
+    private static let maxGapBuffers = 400
 
     // Identifies the flush (if any) that triggered the endAudio() call
     // currently awaiting a result. Set the instant a flush fires, consumed
@@ -68,7 +89,35 @@ final class SpeechRecognizer {
     }
 
     func appendBuffer(_ buffer: AVAudioPCMBuffer) {
-        request?.append(buffer)
+        gapLock.lock()
+        if isGapOpen {
+            if gapBuffers.count >= Self.maxGapBuffers { gapBuffers.removeFirst() }
+            if let copy = Self.copy(of: buffer) { gapBuffers.append(copy) }
+            gapLock.unlock()
+            return
+        }
+        let req = request
+        gapLock.unlock()
+        req?.append(buffer)
+    }
+
+    // The engine may reuse a tap buffer after the callback returns, so anything
+    // we hold on to must be a private copy.
+    private static func copy(of src: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard let dst = AVAudioPCMBuffer(pcmFormat: src.format, frameCapacity: src.frameLength) else { return nil }
+        dst.frameLength = src.frameLength
+        let frames = Int(src.frameLength)
+        let channels = Int(src.format.channelCount)
+        if let s = src.floatChannelData, let d = dst.floatChannelData {
+            for c in 0..<channels { d[c].update(from: s[c], count: frames) }
+        } else if let s = src.int16ChannelData, let d = dst.int16ChannelData {
+            for c in 0..<channels { d[c].update(from: s[c], count: frames) }
+        } else if let s = src.int32ChannelData, let d = dst.int32ChannelData {
+            for c in 0..<channels { d[c].update(from: s[c], count: frames) }
+        } else {
+            return nil
+        }
+        return dst
     }
 
     func stop() {
@@ -77,10 +126,15 @@ final class SpeechRecognizer {
         lastPartialText = ""
         lastPartialTokens = []
         pendingFlushID = nil
-        request?.endAudio()
+        gapLock.lock()
+        isGapOpen = false
+        gapBuffers.removeAll()
+        let ending = request
+        request = nil
+        gapLock.unlock()
+        ending?.endAudio()
         task?.finish()
         task = nil
-        request = nil
         recognizer = nil
     }
 
@@ -92,8 +146,16 @@ final class SpeechRecognizer {
         req.requiresOnDeviceRecognition = rec.supportsOnDeviceRecognition
 
         // Swap to new request first so appendBuffer never sees nil between segments.
+        gapLock.lock()
         let oldRequest = self.request
         self.request = req
+        // Close the gap: replay what arrived while the old request was ended.
+        // Done inside the lock so live buffers can't overtake the replay.
+        let replay = gapBuffers
+        gapBuffers.removeAll()
+        isGapOpen = false
+        for b in replay { req.append(b) }
+        gapLock.unlock()
         // Do NOT cancel self.task here — if called from an isFinal callback the
         // task is already done; cancelling it triggers a second error callback
         // that would call stop() and fight the new task we just created.
@@ -215,7 +277,11 @@ final class SpeechRecognizer {
                 let flushID = UUID()
                 self.pendingFlushID = flushID
                 self.onFlushReady?(flushID, text)
-                self.request?.endAudio()
+                self.gapLock.lock()
+                self.isGapOpen = true
+                let ending = self.request
+                self.gapLock.unlock()
+                ending?.endAudio()
             }
             self.silenceWorkItem = item
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
