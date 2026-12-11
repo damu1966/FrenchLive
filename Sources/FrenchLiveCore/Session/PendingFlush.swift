@@ -46,3 +46,18 @@ func resolveFlush(_ pending: PendingFlush?) -> FlushResolution {
 func shouldKeepFinal(_ text: String) -> Bool {
     text.contains { $0.isLetter || $0.isNumber }
 }
+
+// The speculative translation is started from the partial text at the moment a
+// chunk is cut, but the recognizer then finishes the chunk and delivers a
+// final that is usually longer (up to a few trailing words) and sometimes
+// revised. If the words differ, the early English doesn't cover the French
+// line that is shown, so the final text needs translating again. Comparison
+// ignores case and punctuation so a trailing "." doesn't trigger a redo.
+func needsRetranslation(translated: String, final: String) -> Bool {
+    func words(_ s: String) -> [String] {
+        s.lowercased()
+            .split(whereSeparator: { !($0.isLetter || $0.isNumber || $0 == "\u{2019}" || $0 == "'") })
+            .map(String.init)
+    }
+    return words(translated) != words(final)
+}

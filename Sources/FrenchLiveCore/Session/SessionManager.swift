@@ -243,7 +243,7 @@ final class SessionManager: ObservableObject {
                             print("[latency] mic \(flushID.uuidString.prefix(8)): display=\(ms)ms (pendingText path)")
                         }
                         self.micFlushStartTimes.removeValue(forKey: flushID)
-                        self.store.updateEnglish(for: id, english: english)
+                        self.store.updateEnglish(for: id, english: english, from: text)
                         self.pendingMicFlushes.remove(at: idx)
                     }
                 }
@@ -287,20 +287,30 @@ final class SessionManager: ObservableObject {
                 switch resolution {
                 case .ready(let english):
                     if let idx = matchIndex { self.pendingMicFlushes.remove(at: idx) }
-                    store.updateEnglish(for: entryID, english: english)
+                    store.updateEnglish(for: entryID, english: english, from: pending?.text)
+                    self.retranslateIfStale(pending?.text, final: text, entryID: entryID)
                     if let flushID, let start = self.micFlushStartTimes[flushID] {
                         let ms = Int(Date().timeIntervalSince(start) * 1000)
                         print("[latency] mic \(flushID.uuidString.prefix(8)): display=\(ms)ms (ready path)")
                         self.micFlushStartTimes.removeValue(forKey: flushID)
                     }
                 case .pendingText:
-                    if let idx = matchIndex { self.pendingMicFlushes[idx].entryID = entryID }
+                    if let idx = matchIndex {
+                        if self.shouldRetranslate(pending?.text, final: text) {
+                            // The speculative text is stale — don't wait for it.
+                            self.pendingMicFlushes.remove(at: idx)
+                            if let flushID { self.micFlushStartTimes.removeValue(forKey: flushID) }
+                            self.translateFinal(text, entryID: entryID, keepExistingOnFailure: false)
+                        } else {
+                            self.pendingMicFlushes[idx].entryID = entryID
+                        }
+                    }
                 case .none:
                     if let flushID { self.micFlushStartTimes.removeValue(forKey: flushID) }
                     // translateGCD uses URLSession.dataTask — no Swift Concurrency,
                     // no actor executor — reliable on macOS 26.
                     translator.translateGCD(text, from: srcLang, to: tgtLang) { english in
-                        store.updateEnglish(for: entryID, english: english)
+                        store.updateEnglish(for: entryID, english: english, from: text)
                     }
                 }
             }
@@ -348,7 +358,7 @@ final class SessionManager: ObservableObject {
                             print("[latency] system \(flushID.uuidString.prefix(8)): display=\(ms)ms (pendingText path)")
                         }
                         self.systemFlushStartTimes.removeValue(forKey: flushID)
-                        self.store.updateEnglish(for: id, english: english)
+                        self.store.updateEnglish(for: id, english: english, from: text)
                         self.pendingSystemFlushes.remove(at: idx)
                     }
                 }
@@ -389,21 +399,54 @@ final class SessionManager: ObservableObject {
                 switch resolution {
                 case .ready(let english):
                     if let idx = matchIndex { self.pendingSystemFlushes.remove(at: idx) }
-                    store.updateEnglish(for: entryID, english: english)
+                    store.updateEnglish(for: entryID, english: english, from: pending?.text)
+                    self.retranslateIfStale(pending?.text, final: text, entryID: entryID)
                     if let flushID, let start = self.systemFlushStartTimes[flushID] {
                         let ms = Int(Date().timeIntervalSince(start) * 1000)
                         print("[latency] system \(flushID.uuidString.prefix(8)): display=\(ms)ms (ready path)")
                         self.systemFlushStartTimes.removeValue(forKey: flushID)
                     }
                 case .pendingText:
-                    if let idx = matchIndex { self.pendingSystemFlushes[idx].entryID = entryID }
+                    if let idx = matchIndex {
+                        if self.shouldRetranslate(pending?.text, final: text) {
+                            // The speculative text is stale — don't wait for it.
+                            self.pendingSystemFlushes.remove(at: idx)
+                            if let flushID { self.systemFlushStartTimes.removeValue(forKey: flushID) }
+                            self.translateFinal(text, entryID: entryID, keepExistingOnFailure: false)
+                        } else {
+                            self.pendingSystemFlushes[idx].entryID = entryID
+                        }
+                    }
                 case .none:
                     if let flushID { self.systemFlushStartTimes.removeValue(forKey: flushID) }
                     translator.translateGCD(text, from: srcLang, to: tgtLang) { english in
-                        store.updateEnglish(for: entryID, english: english)
+                        store.updateEnglish(for: entryID, english: english, from: text)
                     }
                 }
             }
+        }
+    }
+
+    // MARK: Final-text retranslation
+
+    // Only worth doing when translation is free and fast (on-device); over
+    // MyMemory it would double the network calls per chunk.
+    private func shouldRetranslate(_ translated: String?, final: String) -> Bool {
+        guard let translated, translator.hasOnDeviceSession else { return false }
+        return needsRetranslation(translated: translated, final: final)
+    }
+
+    private func retranslateIfStale(_ translated: String?, final: String, entryID: UUID) {
+        guard shouldRetranslate(translated, final: final) else { return }
+        translateFinal(final, entryID: entryID, keepExistingOnFailure: true)
+    }
+
+    private func translateFinal(_ text: String, entryID: UUID, keepExistingOnFailure: Bool) {
+        let store = self.store
+        translator.translateGCD(text, from: settings.sourceLanguage, to: settings.targetLanguage) { english in
+            // A failed redo must not overwrite a usable early translation.
+            if keepExistingOnFailure, english.hasPrefix("[") { return }
+            store.updateEnglish(for: entryID, english: english, from: text)
         }
     }
 

@@ -45,3 +45,21 @@ import Foundation
         #expect(!shouldKeepFinal("..."))
     }
 }
+
+@Suite struct NeedsRetranslationTests {
+    @Test func identicalTextNeedsNothing() {
+        #expect(!needsRetranslation(translated: "Parce que c'était rare", final: "Parce que c'était rare"))
+    }
+    @Test func caseAndPunctuationAreIgnored() {
+        #expect(!needsRetranslation(translated: "merci beaucoup", final: "Merci, beaucoup."))
+    }
+    @Test func extraTrailingWordsTriggerRedo() {
+        #expect(needsRetranslation(translated: "En particulier dans l'épopée chaire y",
+                                   final: "En particulier dans l'épopée chez maire il y a une"))
+    }
+    @Test func revisedWordTriggersRedo() {
+        #expect(needsRetranslation(translated: "Précaire malmené par une mère sombre",
+                                   final: "Précaire malmené par une mer sombre"))
+    }
+}
+

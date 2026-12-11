@@ -17,6 +17,9 @@ struct TranscriptEntry: Identifiable, Equatable {
     let french: String          // full formatted string (used for file output and search)
     let tokens: [WordToken]     // per-word confidence; empty means no data available
     var english: String
+    // The exact text the current `english` was translated from. Differs from
+    // `french` when the translation started from an earlier partial.
+    var translatedFrom: String? = nil
     let speakerLabel: String?   // "P1", "P2", … when diarization is active; nil otherwise
 
     // Convenience init — no confidence data (tests, file writer, placeholders).

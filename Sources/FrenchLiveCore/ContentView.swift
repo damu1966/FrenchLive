@@ -5,6 +5,8 @@ public struct ContentView: View {
     @StateObject private var sessionManager: SessionManager
     @StateObject private var settings: SettingsStore
     @State private var showingSettings = false
+    // Diagnostic column: the exact text that was handed to the translator.
+    @AppStorage("showTranslationInput") private var showTranslationInput = true
     #if os(macOS)
     @State private var showingHistory = false
     @State private var alwaysOnTop = false
@@ -73,6 +75,9 @@ public struct ContentView: View {
             .labelsHidden()
             .disabled(sessionManager.state != .idle)
             Spacer()
+            Toggle("Show translation input", isOn: $showTranslationInput)
+                .toggleStyle(.checkbox)
+                .font(.caption)
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
@@ -85,7 +90,7 @@ public struct ContentView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(store.entries) { entry in
-                        TranscriptRowView(entry: entry)
+                        TranscriptRowView(entry: entry, showTranslationInput: showTranslationInput)
                             .id(entry.id)
                     }
                     if !store.liveText.isEmpty {
@@ -287,6 +292,7 @@ private struct WindowLevelAccessor: NSViewRepresentable {
 
 struct TranscriptRowView: View {
     let entry: TranscriptEntry
+    var showTranslationInput: Bool = false
 
     private static let formatter: DateFormatter = {
         let f = DateFormatter()
@@ -306,11 +312,24 @@ struct TranscriptRowView: View {
                 .font(.body)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Divider()
+            if showTranslationInput {
+                translationInputText
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Divider()
+            }
             Text(entry.english.isEmpty ? "…" : entry.english)
                 .font(.body)
                 .foregroundStyle(entry.english.isEmpty ? .tertiary : .secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    // What the translator actually received. Shown orange when it differs from
+    // the French line, i.e. the English may not cover every word shown on the left.
+    private var translationInputText: Text {
+        guard let sent = entry.translatedFrom else { return Text("…").font(.caption).foregroundColor(.secondary) }
+        let differs = needsRetranslation(translated: sent, final: entry.french)
+        return Text(sent).font(.caption).foregroundColor(differs ? .orange : .secondary)
     }
 
     // Renders each word at its recognition confidence.

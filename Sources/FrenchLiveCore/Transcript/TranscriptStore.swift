@@ -20,9 +20,10 @@ final class TranscriptStore: ObservableObject {
         lastEntryPendingTranslation = true
     }
 
-    func updateEnglish(for id: UUID, english: String) {
+    func updateEnglish(for id: UUID, english: String, from source: String? = nil) {
         guard let index = indexByID[id] else { return }
         entries[index].english = english
+        if let source { entries[index].translatedFrom = source }
         // Only clear the flag when the newest entry's translation arrives.
         if index == entries.count - 1 {
             lastEntryPendingTranslation = false
