@@ -100,6 +100,21 @@ actor Translator {
         }.resume()
     }
 
+    // Call once at session start. Pays the one-time costs up front so the first
+    // real chunk doesn't: the TLS handshake to MyMemory (~0.9s extra measured on
+    // the first call) and Apple's on-device model load. The HEAD request carries
+    // no query, so it doesn't spend MyMemory translation quota.
+    nonisolated func warmUp(from sourceLanguage: String = "fr-FR", to targetLanguage: String = "en") {
+        if let url = URL(string: "https://api.mymemory.translated.net/") {
+            var req = URLRequest(url: url)
+            req.httpMethod = "HEAD"
+            Self.urlSession.dataTask(with: req) { _, _, _ in }.resume()
+        }
+        if #available(macOS 15.0, *), let session = appleBox.get() as? TranslationSession {
+            Task { _ = try? await session.translate("Bonjour") }
+        }
+    }
+
     // Chunks arrive as raw MyMemory/Apple output — normalize whitespace, decode
     // HTML entities the API sometimes leaves in, and capitalize the lead word so
     // consecutive 6-word chunks read as clean, consistent English.

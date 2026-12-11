@@ -66,6 +66,7 @@ final class SessionManager: ObservableObject {
         startTimer()
         startAutoSave()
         print("FrenchLive: SessionManager start, source=\(selectedSource)")
+        translator.warmUp(from: settings.sourceLanguage, to: settings.targetLanguage)
 
         let locale = Locale(identifier: settings.sourceLanguage)
 
