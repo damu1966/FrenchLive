@@ -71,6 +71,8 @@ final class SessionManager: ObservableObject {
         startAutoSave()
         print("FrenchLive: SessionManager start, source=\(selectedSource)")
         translator.warmUp(from: settings.sourceLanguage, to: settings.targetLanguage)
+        micRecognizer.resetSpeakers()
+        systemRecognizer.resetSpeakers()
         micPartials.reset()
         systemPartials.reset()
 
@@ -249,7 +251,7 @@ final class SessionManager: ObservableObject {
                 }
             }
         }
-        micRecognizer.onFinalResult = { [weak self] tokens, text, _, flushID in
+        micRecognizer.onFinalResult = { [weak self] tokens, text, speaker, flushID in
             guard let self else { return }
             guard shouldKeepFinal(text) else {
                 print("[dropped] mic final: \"\(text)\"")
@@ -270,7 +272,8 @@ final class SessionManager: ObservableObject {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 let entry = TranscriptEntry(timestamp: capturedAt, source: .mic,
-                                            french: text, tokens: tokens, english: "")
+                                            french: text, tokens: tokens, english: "",
+                                            speakerLabel: speaker)
                 self.store.append(entry)
                 let entryID    = entry.id
                 let store      = self.store
@@ -364,7 +367,7 @@ final class SessionManager: ObservableObject {
                 }
             }
         }
-        systemRecognizer.onFinalResult = { [weak self] tokens, text, _, flushID in
+        systemRecognizer.onFinalResult = { [weak self] tokens, text, speaker, flushID in
             guard let self else { return }
             guard shouldKeepFinal(text) else {
                 print("[dropped] system final: \"\(text)\"")
@@ -382,7 +385,8 @@ final class SessionManager: ObservableObject {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 let entry = TranscriptEntry(timestamp: capturedAt, source: .system,
-                                            french: text, tokens: tokens, english: "")
+                                            french: text, tokens: tokens, english: "",
+                                            speakerLabel: speaker)
                 self.store.append(entry)
                 let entryID    = entry.id
                 let store      = self.store
@@ -454,6 +458,9 @@ final class SessionManager: ObservableObject {
     // on-device translator is up (see Translator.hasOnDeviceSession).
     private func preTranslate(_ text: String, mic: Bool) {
         guard translator.hasOnDeviceSession else { return }
+        // A new utterance starts short: drop the previous line's English so it
+        // doesn't linger under fresh French.
+        if text.split(separator: " ").count < PartialTranslationCache.minWords { store.liveEnglish = "" }
         let next = mic ? micPartials.offer(text) : systemPartials.offer(text)
         if let next { runPartialTranslation(next, mic: mic) }
     }
@@ -461,6 +468,8 @@ final class SessionManager: ObservableObject {
     private func runPartialTranslation(_ text: String, mic: Bool) {
         translator.translateGCD(text, from: settings.sourceLanguage, to: settings.targetLanguage) { [weak self] english in
             guard let self else { return }
+            // Show it live — unless the line has already been committed.
+            if !english.hasPrefix("["), !self.store.liveText.isEmpty { self.store.liveEnglish = english }
             let next = mic ? self.micPartials.finished(text: text, english: english)
                            : self.systemPartials.finished(text: text, english: english)
             if let next { self.runPartialTranslation(next, mic: mic) }

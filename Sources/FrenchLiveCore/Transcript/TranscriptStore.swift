@@ -4,6 +4,8 @@ import Foundation
 final class TranscriptStore: ObservableObject {
     @Published private(set) var entries: [TranscriptEntry] = []
     @Published var liveText: String = ""
+    // Running English for the in-progress line (on-device translation only).
+    @Published var liveEnglish: String = ""
     @Published var liveSource: AudioSource? = nil
     // True while the most-recently committed entry is still awaiting its translation.
     // ContentView uses this to hold the scroll on the committed row.
@@ -16,6 +18,7 @@ final class TranscriptStore: ObservableObject {
         indexByID[entry.id] = entries.count
         entries.append(entry)
         liveText = ""
+        liveEnglish = ""
         liveSource = nil
         lastEntryPendingTranslation = true
     }
@@ -34,6 +37,7 @@ final class TranscriptStore: ObservableObject {
         entries = []
         indexByID = [:]
         liveText = ""
+        liveEnglish = ""
         liveSource = nil
         lastEntryPendingTranslation = false
     }

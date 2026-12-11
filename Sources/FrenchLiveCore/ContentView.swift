@@ -7,6 +7,9 @@ public struct ContentView: View {
     @State private var showingSettings = false
     // Diagnostic column: the exact text that was handed to the translator.
     @AppStorage("showTranslationInput") private var showTranslationInput = true
+    // Base text size for the transcript and the live box (points).
+    @AppStorage("transcriptFontSize") private var fontSize: Double = 13
+    private static let fontRange: ClosedRange<Double> = 10...32
     #if os(macOS)
     @State private var showingHistory = false
     @State private var alwaysOnTop = false
@@ -41,6 +44,8 @@ public struct ContentView: View {
             sourcePickerBar
             Divider()
             transcriptScrollView
+            Divider()
+            LiveBoxView(french: store.liveText, english: store.liveEnglish, fontSize: fontSize)
             Divider()
             controlBar
             Divider()
@@ -78,6 +83,23 @@ public struct ContentView: View {
             Toggle("Show translation input", isOn: $showTranslationInput)
                 .toggleStyle(.checkbox)
                 .font(.caption)
+            HStack(spacing: 2) {
+                Button { fontSize = max(Self.fontRange.lowerBound, fontSize - 1) } label: {
+                    Image(systemName: "textformat.size.smaller")
+                }
+                .keyboardShortcut("-", modifiers: .command)
+                .help("Smaller text (⌘−)")
+                Text("\(Int(fontSize))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 22)
+                Button { fontSize = min(Self.fontRange.upperBound, fontSize + 1) } label: {
+                    Image(systemName: "textformat.size.larger")
+                }
+                .keyboardShortcut("+", modifiers: .command)
+                .help("Larger text (⌘+)")
+            }
+            .buttonStyle(.borderless)
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
@@ -90,12 +112,8 @@ public struct ContentView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(store.entries) { entry in
-                        TranscriptRowView(entry: entry, showTranslationInput: showTranslationInput)
+                        TranscriptRowView(entry: entry, showTranslationInput: showTranslationInput, fontSize: fontSize)
                             .id(entry.id)
-                    }
-                    if !store.liveText.isEmpty {
-                        LiveRowView(text: store.liveText, source: store.liveSource)
-                            .id("live")
                     }
                 }
                 .padding()
@@ -106,19 +124,6 @@ public struct ContentView: View {
                     if let lastId = store.entries.last?.id {
                         proxy.scrollTo(lastId, anchor: .bottom)
                     }
-                }
-            }
-            // Only follow live row when no entry is waiting for its translation.
-            // This keeps the committed sentence visible until English fills in.
-            .onChange(of: store.liveText.isEmpty) { isEmpty in
-                if !isEmpty && !store.lastEntryPendingTranslation {
-                    withAnimation { proxy.scrollTo("live", anchor: .bottom) }
-                }
-            }
-            // Once translation arrives, resume following the live row.
-            .onChange(of: store.lastEntryPendingTranslation) { pending in
-                if !pending && !store.liveText.isEmpty {
-                    withAnimation { proxy.scrollTo("live", anchor: .bottom) }
                 }
             }
         }
@@ -293,6 +298,8 @@ private struct WindowLevelAccessor: NSViewRepresentable {
 struct TranscriptRowView: View {
     let entry: TranscriptEntry
     var showTranslationInput: Bool = false
+    var fontSize: Double = 13
+    private var small: Double { max(fontSize - 3, 9) }
 
     private static let formatter: DateFormatter = {
         let f = DateFormatter()
@@ -303,33 +310,34 @@ struct TranscriptRowView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Text(Self.formatter.string(from: entry.timestamp))
-                .font(.caption)
+                .font(.system(size: small))
                 .foregroundStyle(.tertiary)
                 .frame(width: 38, alignment: .leading)
             sourceIcon
-                .frame(width: 20, alignment: .center)
-            frenchText
-                .font(.body)
+                .frame(width: 30, alignment: .center)
+            Text(entry.english.isEmpty ? "…" : entry.english)
+                .font(.system(size: fontSize))
+                .foregroundStyle(entry.english.isEmpty ? .tertiary : .primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Divider()
+            frenchText
+                .font(.system(size: fontSize))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
             if showTranslationInput {
+                Divider()
                 translationInputText
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Divider()
             }
-            Text(entry.english.isEmpty ? "…" : entry.english)
-                .font(.body)
-                .foregroundStyle(entry.english.isEmpty ? .tertiary : .secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     // What the translator actually received. Shown orange when it differs from
     // the French line, i.e. the English may not cover every word shown on the left.
     private var translationInputText: Text {
-        guard let sent = entry.translatedFrom else { return Text("…").font(.caption).foregroundColor(.secondary) }
+        guard let sent = entry.translatedFrom else { return Text("…").font(.system(size: small)).foregroundColor(.secondary) }
         let differs = needsRetranslation(translated: sent, final: entry.french)
-        return Text(sent).font(.caption).foregroundColor(differs ? .orange : .secondary)
+        return Text(sent).font(.system(size: small)).foregroundColor(differs ? .orange : .secondary)
     }
 
     // Renders each word at its recognition confidence.
@@ -354,7 +362,7 @@ struct TranscriptRowView: View {
     private var sourceIcon: some View {
         if let label = entry.speakerLabel {
             Text(label)
-                .font(.caption2.bold())
+                .font(.system(size: small, weight: .bold))
                 .foregroundStyle(speakerColor(label))
         } else {
             switch entry.source {
@@ -371,6 +379,8 @@ struct TranscriptRowView: View {
     }
 
     private func speakerColor(_ label: String) -> Color {
+        if label.hasPrefix("M") { return .blue }
+        if label.hasPrefix("F") { return .pink }
         switch label {
         case "P1": return .blue
         case "P2": return .green
@@ -380,48 +390,28 @@ struct TranscriptRowView: View {
     }
 }
 
-struct LiveRowView: View {
-    let text: String
-    let source: AudioSource?
-    @State private var showCursor = true
-    @State private var cursorTimer: Timer? = nil
+// Fixed box under the transcript: the line being spoken right now, French on
+// top and its running English below, both bold at body size + 1. Updates on
+// every partial result.
+struct LiveBoxView: View {
+    let french: String
+    let english: String
+    var fontSize: Double = 13
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text("live")
-                .font(.caption)
-                .foregroundStyle(.blue)
-                .frame(width: 38, alignment: .leading)
-            sourceIcon
-                .frame(width: 20, alignment: .center)
-            Text(text + (showCursor ? "▌" : " "))
-                .font(.body)
-                .foregroundStyle(.primary.opacity(0.5))
+        VStack(alignment: .leading, spacing: 6) {
+            Text(french.isEmpty ? "Listening…" : french)
+                .foregroundStyle(french.isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+            Text(english.isEmpty ? (french.isEmpty ? " " : "…") : english)
+                .foregroundStyle(english.isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.accentColor))
         }
-        .onAppear {
-            cursorTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
-                showCursor.toggle()
-            }
-        }
-        .onDisappear {
-            cursorTimer?.invalidate()
-            cursorTimer = nil
-        }
-    }
-
-    @ViewBuilder
-    private var sourceIcon: some View {
-        switch source {
-        case .mic:
-            Image(systemName: "mic.fill")
-                .font(.caption)
-                .foregroundStyle(.blue)
-        case .system:
-            Image(systemName: "speaker.wave.2.fill")
-                .font(.caption)
-                .foregroundStyle(.orange)
-        case .none:
-            Color.clear
-        }
+        .font(.system(size: fontSize + 1, weight: .bold))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .frame(minHeight: (fontSize + 1) * 3.2 + 8, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.18)))
+        .padding(.horizontal)
+        .padding(.vertical, 8)
     }
 }
