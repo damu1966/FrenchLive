@@ -23,6 +23,22 @@ final class SpeechRecognizer {
     // skip restarting a second time — see startTask().
     private var generation = 0
 
+    // Restart throttling. A task that dies within `quickFailureWindow` of
+    // starting, without ever producing a result, counts as a quick failure
+    // (typically "No speech detected" because no audio is arriving). Restarting
+    // those instantly made a tight loop of ~30 restarts/second.
+    private var consecutiveQuickFailures = 0
+    private var taskStartedAt = Date()
+    private static let quickFailureWindow: TimeInterval = 1.0
+
+    // Pure: how long to wait before restarting after this many quick failures in a
+    // row. The first failure retries at once (a one-off is normal); after that
+    // the delay doubles from 0.25 s up to 5 s.
+    static func restartDelay(consecutiveQuickFailures n: Int) -> TimeInterval {
+        guard n >= 2 else { return 0 }
+        return min(0.25 * pow(2.0, Double(n - 2)), 5.0)
+    }
+
     // Last partial result accumulated during the current task — rescued if the
     // task errors out before it can send a proper isFinal result.
     private var lastPartialText: String = ""
@@ -42,6 +58,15 @@ final class SpeechRecognizer {
     // ~10 s of 4096-frame buffers at 16 kHz is far more than any real gap;
     // the cap only guards against a gap that never closes.
     private static let maxGapBuffers = 400
+
+    // Speaker identification from voice pitch (see SpeakerVoice.swift).
+    // pitchTracker is fed every buffer; at each chunk cut its accumulated F0
+    // is stashed against the flush id, then picked up when that chunk's final
+    // arrives. Natural finals (no flush) read the tracker directly.
+    private let pitchTracker = PitchTracker()
+    private let voiceLock = NSLock()
+    private var speakerClassifier = SpeakerClassifier()
+    private var chunkVoice: [UUID: VoiceStats] = [:]
 
     // Identifies the flush (if any) that triggered the endAudio() call
     // currently awaiting a result. Set the instant a flush fires, consumed
@@ -89,6 +114,7 @@ final class SpeechRecognizer {
     }
 
     func appendBuffer(_ buffer: AVAudioPCMBuffer) {
+        pitchTracker.process(buffer)   // before the gap check: pitch must see every sample
         gapLock.lock()
         if isGapOpen {
             if gapBuffers.count >= Self.maxGapBuffers { gapBuffers.removeFirst() }
@@ -126,6 +152,7 @@ final class SpeechRecognizer {
         lastPartialText = ""
         lastPartialTokens = []
         pendingFlushID = nil
+        voiceLock.lock(); chunkVoice.removeAll(); voiceLock.unlock()
         gapLock.lock()
         isGapOpen = false
         gapBuffers.removeAll()
@@ -161,6 +188,7 @@ final class SpeechRecognizer {
         // that would call stop() and fight the new task we just created.
         self.task = nil
 
+        taskStartedAt = Date()
         let mode = rec.supportsOnDeviceRecognition ? "on-device" : "server"
         print("FrenchLive: starting recognition task (\(mode))")
         task = rec.recognitionTask(with: req) { [weak self] result, error in
@@ -168,6 +196,7 @@ final class SpeechRecognizer {
             var restarted = false
 
             if let result = result {
+                self.consecutiveQuickFailures = 0
                 let transcription = result.bestTranscription
                 let text = transcription.formattedString
                 if result.isFinal {
@@ -232,16 +261,27 @@ final class SpeechRecognizer {
                     self.lastPartialText = ""
                     self.lastPartialTokens = []
                     if !savedText.isEmpty {
-                        self.onFinalResult?(savedTokens, savedText, nil, flushID)
+                        self.onFinalResult?(savedTokens, savedText, self.speakerLabel(forFlush: flushID), flushID)
                     }
 
-                    // Restart via zero-gap startTask so no audio is dropped.
-                    if let rec = self.recognizer {
+                    // After an explicit stop() (isRunning false, recognizer nil) the
+                    // cancelled task still reports an error. That must NOT bring the
+                    // recognizer back: it used to, which left a zombie recognizer
+                    // spinning forever and starving the next session.
+                    guard self.isRunning, let rec = self.recognizer else { return }
+
+                    let lived = Date().timeIntervalSince(self.taskStartedAt)
+                    self.consecutiveQuickFailures = lived < Self.quickFailureWindow ? self.consecutiveQuickFailures + 1 : 0
+                    let delay = Self.restartDelay(consecutiveQuickFailures: self.consecutiveQuickFailures)
+                    if delay == 0 {
+                        // Zero-gap restart so no audio is dropped.
                         self.startTask(with: rec, locale: locale)
                     } else {
-                        self.stop()
-                        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                            self?.start(locale: locale)
+                        // Hold incoming audio while we wait; startTask replays it.
+                        self.gapLock.lock(); self.isGapOpen = true; self.gapLock.unlock()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                            guard let self, self.isRunning, let rec = self.recognizer else { return }
+                            self.startTask(with: rec, locale: locale)
                         }
                     }
                 }
@@ -250,6 +290,31 @@ final class SpeechRecognizer {
 
         // End old request after new task is already receiving audio.
         oldRequest?.endAudio()
+    }
+
+    // MARK: - Speaker labels
+
+    // Forget the speakers heard so far (call at the start of each session).
+    func resetSpeakers() {
+        voiceLock.lock()
+        speakerClassifier.reset()
+        chunkVoice.removeAll()
+        voiceLock.unlock()
+        pitchTracker.reset()
+    }
+
+    // Label for the chunk behind this final, e.g. "MS1" / "FS2"; nil when the
+    // chunk had too little voiced speech to judge.
+    private func speakerLabel(forFlush flushID: UUID?) -> String? {
+        voiceLock.lock(); defer { voiceLock.unlock() }
+        let stats: VoiceStats?
+        if let flushID {
+            stats = chunkVoice.removeValue(forKey: flushID)
+        } else {
+            stats = pitchTracker.cut()
+        }
+        guard let stats else { return nil }
+        return speakerClassifier.assign(stats.medianF0)
     }
 
     // MARK: - Result emission
@@ -263,7 +328,7 @@ final class SpeechRecognizer {
         // into an unrelated later final.
         let flushID = pendingFlushID
         pendingFlushID = nil
-        onFinalResult?(tokens, text, nil, flushID)
+        onFinalResult?(tokens, text, speakerLabel(forFlush: flushID), flushID)
     }
 
     // MARK: - Silence detection
@@ -276,6 +341,9 @@ final class SpeechRecognizer {
                 guard let self else { return }
                 let flushID = UUID()
                 self.pendingFlushID = flushID
+                if let stats = self.pitchTracker.cut() {
+                    self.voiceLock.lock(); self.chunkVoice[flushID] = stats; self.voiceLock.unlock()
+                }
                 self.onFlushReady?(flushID, text)
                 self.gapLock.lock()
                 self.isGapOpen = true

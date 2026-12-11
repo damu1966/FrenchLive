@@ -30,7 +30,8 @@ struct TranscriptFileWriter {
         let fileURL = folderURL.appendingPathComponent(fileNameFormatter.string(from: startDate) + ".txt")
 
         let content = entries.map { entry in
-            "[\(timeFormatter.string(from: entry.timestamp))] \(entry.french) → \(entry.english)"
+            let speaker = entry.speakerLabel.map { "\($0): " } ?? ""
+            return "[\(timeFormatter.string(from: entry.timestamp))] \(speaker)\(entry.french) → \(entry.english)"
         }.joined(separator: "\n")
 
         try content.write(to: fileURL, atomically: true, encoding: .utf8)
